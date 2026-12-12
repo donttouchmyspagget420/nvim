@@ -13,7 +13,7 @@ vim.g.have_nerd_font = true
 --  For more options, you can see `:help option-list`
 
 -- Make line numbers default
-vim.o.number = true
+vim.o.number = false
 -- You can also add relative line numbers, to help with jumping.
 --  Experiment for yourself to see if you like it!
 vim.o.relativenumber = true
@@ -141,6 +141,23 @@ vim.api.nvim_create_autocmd('TextYankPost', {
     vim.hl.on_yank()
   end,
 })
+
+-- Treat Jinja templates as the `jinja` filetype so they get proper syntax
+-- highlighting and are formatted by djlint (see conform below). Neovim only
+-- knows about `*.jinja` out of the box, so add the common `.j2` variants.
+vim.filetype.add {
+  extension = {
+    j2 = 'jinja',
+    jinja = 'jinja',
+    jinja2 = 'jinja',
+  },
+  pattern = {
+    ['.*%.html%.j2'] = 'jinja',
+    ['.*%.htm%.j2'] = 'jinja',
+    ['.*%.html%.jinja'] = 'jinja',
+    ['.*%.jinja%.html'] = 'jinja',
+  },
+}
 
 -- [[ Install `lazy.nvim` plugin manager ]]
 --    See `:help lazy.nvim.txt` or https://github.com/folke/lazy.nvim for more info
@@ -335,7 +352,12 @@ require('lazy').setup({
         --     i = { ['<c-enter>'] = 'to_fuzzy_refine' },
         --   },
         -- },
-        -- pickers = {}
+
+        pickers = {
+          find_files = {
+            hidden = true,
+          },
+        },
         extensions = {
           ['ui-select'] = {
             require('telescope.themes').get_dropdown(),
@@ -597,7 +619,18 @@ require('lazy').setup({
         -- clangd = {},
         -- gopls = {},
         -- pyright = {},
-        -- rust_analyzer = {},
+        rust_analyzer = {
+          settings = {
+            ['rust-analyzer'] = {
+              diagnostics = {
+                enable = true,
+                experimental = {
+                  enable = true, -- Enables real-time diagnostics as you type
+                },
+              },
+            },
+          },
+        },
         -- ... etc. See `:help lspconfig-all` for a list of all the pre-configured LSPs
         --
         -- Some languages (like typescript) have entire language plugins that can be useful:
@@ -644,23 +677,25 @@ require('lazy').setup({
         'prettierd', -- Used to format JavaScript/TypeScript code
         'prettier', -- Fallback JS/TS formatter
         'google-java-format', -- Used to format Java code
+        'djlint', -- Used to format HTML templates (Jinja/Django/Nunjucks/...)
       })
       require('mason-tool-installer').setup { ensure_installed = ensure_installed }
 
       require('mason-lspconfig').setup {
         ensure_installed = {}, -- explicitly set to an empty table (Kickstart populates installs via mason-tool-installer)
-        automatic_installation = false,
-        handlers = {
-          function(server_name)
-            local server = servers[server_name] or {}
-            -- This handles overriding only values explicitly passed
-            -- by the server configuration above. Useful when disabling
-            -- certain features of an LSP (for example, turning off formatting for ts_ls)
-            server.capabilities = vim.tbl_deep_extend('force', {}, capabilities, server.capabilities or {})
-            require('lspconfig')[server_name].setup(server)
-          end,
-        },
       }
+
+      -- mason-lspconfig v2 no longer supports the old `handlers` option, so
+      -- servers must be configured through Neovim's native API. Without this,
+      -- the per-server `settings` above are silently ignored.
+      for server_name, server in pairs(servers) do
+        -- This handles overriding only values explicitly passed
+        -- by the server configuration above. Useful when disabling
+        -- certain features of an LSP (for example, turning off formatting for ts_ls)
+        server.capabilities = vim.tbl_deep_extend('force', {}, capabilities, server.capabilities or {})
+        vim.lsp.config(server_name, server)
+        vim.lsp.enable(server_name)
+      end
     end,
   },
 
@@ -686,6 +721,8 @@ require('lazy').setup({
         -- falls back to whatever LSP is attached to the buffer — so ANY language
         -- whose LSP supports formatting gets formatted on save.
         return {
+          -- djlint (Jinja templates) is a Python tool and can be slow on big
+          -- files, so allow a bit more time than the default.
           timeout_ms = 1000,
           lsp_format = 'fallback',
         }
@@ -699,10 +736,18 @@ require('lazy').setup({
         typescript = { 'prettierd', 'prettier', stop_after_first = true },
         typescriptreact = { 'prettierd', 'prettier', stop_after_first = true },
         json = { 'prettierd', 'prettier', stop_after_first = true },
+        css = { 'prettierd', 'prettier', stop_after_first = true },
+        scss = { 'prettierd', 'prettier', stop_after_first = true },
+        less = { 'prettierd', 'prettier', stop_after_first = true },
+        html = { 'prettierd', 'prettier', stop_after_first = true },
+        -- Prettier has no Jinja support (it mangles `{% %}` blocks), so use
+        -- djlint for templates instead. Plain `.jinja`/`.j2` files are mapped
+        -- to the `jinja` filetype above.
+        jinja = { 'djlint' },
+        htmldjango = { 'djlint' },
         java = { 'google-java-format' },
         -- Conform can also run multiple formatters sequentially
-        -- python = { "isort", "black" },
-        --
+        python = { 'black' },
         -- You can use 'stop_after_first' to run the first available formatter from the list
       },
     },
@@ -880,6 +925,8 @@ require('lazy').setup({
         'c',
         'diff',
         'html',
+        'css',
+        'jinja',
         'lua',
         'luadoc',
         'markdown',
@@ -890,6 +937,7 @@ require('lazy').setup({
         'javascript',
         'typescript',
         'java',
+        'sql',
       },
       -- Autoinstall languages that are not installed
       auto_install = true,
